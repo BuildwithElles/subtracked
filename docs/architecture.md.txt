@@ -1,0 +1,185 @@
+# Subtracker — Overarching Architecture (v1)
+
+> This document stitches together the Stage 1–3 architecture.md into a single, production-ready view of Subtracker. It’s designed for day-to-day reference by engineers, QA, and ops.
+
+---
+
+## 1) High-Level System
+
+**Purpose.** Subtracker helps people and teams track subscriptions, budgets, trials, and upcoming charges with real-time updates, alerts, and analytics. The product evolved in 3 stages: foundation (Stage 1), intelligence & UX (Stage 2), and scale & polish (Stage 3).
+
+```
+┌─────────────── Frontend ───────────────┐
+│ Next.js 14 (App Router), React 18      │
+│ Tailwind + shadcn/ui, Zustand, RHF     │
+│ PWA (SW, offline, push) + next-intl    │
+│ Auth-aware middleware & protected pages │
+└───────▲───────────────┬───────────────┘
+        │               │
+        │ (API Routes, SSR, RSC, Edge)   ┌─────────────────────────┐
+        │               │                │  Observability & Sec    │
+        ▼               │                │  Sentry, PostHog,       │
+┌──────────────────────────────────────┐ │  perf metrics, rate     │
+│ Next.js API routes & Middleware     │ │  limiting, audit logs    │
+│ v1 endpoints, webhooks, CSP, RLS    │ │  + security headers      │
+└────────────▲───────────────┬─────────┘ └─────────────────────────┘
+             │               │
+             │ Supabase SDK  │ Redis (Upstash)
+             │               │ (rate limit, cache)
+             ▼               ▼
+      ┌─────────────────────────────┐
+      │ Supabase (Postgres, Auth,  │
+      │ Storage, Realtime, Edge Fn)│
+      │ RLS, pg_cron, teams schema │
+      └─────────────────────────────┘
+                 (Vercel deploy)
+```
+
+**Canonical stack.** Frontend (Next.js 14, React 18, TypeScript, Tailwind/shadcn/ui), Backend/API (Next.js routes + Supabase: Postgres, Auth, Realtime, Edge Functions), Infra (Vercel, Redis Upstash, Sentry, PostHog, GitHub Actions, Docker).
+
+---
+
+## 2) Repo & App Structure
+
+- **App Router** with protected routes: `/dashboard`, `/subscriptions`, `/budget`, `/settings`, `/team`. Middleware manages auth redirects and onboarding redirect.
+- **Supabase** config, migrations, seeds under `/supabase/**`. Initial schema covers users, subscriptions, budgets, categories; later stages add RLS, triggers, and team-collab tables.
+- **UI/UX** built with Tailwind + shadcn/ui components; accessibility helpers and form controls are included.
+
+---
+
+## 3) Data Model (Core & Teams)
+
+**Core tables (Stage 1).** `users`, `subscriptions`, `budgets`, `categories` with RLS and auth integration.
+
+**Team collaboration (Stage 3).** Adds `teams`, `team_members`, `team_invitations`, `shared_subscriptions`, `team_activity`; includes RLS policies to scope access by role (`owner`, `admin`, `manager`, `viewer`) and team membership. Access to `subscriptions` is extended to team context.
+
+**Audit logs.** `audit_logs` table records auth, subscription, and team events, with indices, RLS, and “view own logs” policy.
+
+---
+
+## 4) Authentication & Authorization
+
+- **Supabase Auth** client/server wrappers with cookie management.  
+- **Middleware**:  
+  - Enforces security headers, rate limiting, and audit logging.  
+  - Redirects unauthenticated users away from protected routes; redirects logged-in users away from `/login|/register|/forgot-password`.  
+  - Onboards first-time users by redirecting to `/onboarding`.  
+- **RLS**: row-level security across user and team data as described above.
+
+---
+
+## 5) API, Integrations & Webhooks
+
+- **API v1 descriptor** at `/api/v1` returning version & endpoints.  
+- **Webhook receiver** with HMAC signature verification for events such as `subscription.trial_ending`, `subscription.payment_failed`, `team.member_added`; persists to Supabase and creates user notifications.  
+- **Email service** via Resend with templates for trials, budget warnings, and upcoming charges.
+
+---
+
+## 6) Realtime, Caching & Performance
+
+- **Realtime.** Frontend updates live (Supabase Realtime) for dashboards and lists.  
+- **Caching.** Redis (Upstash) used for performance and as a rate-limit store; scripts provided to clear/test analytics.  
+- **Performance goals.** Stage 2 targets: dashboard load <1.5s, realtime <100ms, cache hit >80%. Stage 3 pushes below ~1.2s and >85% hit rate.
+
+---
+
+## 7) Security Controls
+
+- **Security headers & CSP** applied in middleware: HSTS, XFO, X-Content-Type-Options, Referrer-Policy, CSP (default-src self; script/style/font/img/connect restrictions), Permissions-Policy.  
+- **Rate limiting** (Redis-backed): separate limiters for auth (5/15m), API (100/min), subscription ops (10/min). Headers returned when applicable.  
+- **Audit logging** for auth/subscription/team events with IP/UA capture.  
+- **RLS** & parameterized access ensure SQL injection and data-leak minimization.
+
+---
+
+## 8) Observability & Analytics
+
+- **Error Tracking** with Sentry (DSN, env, sampling; filters noisy fetch/quota errors). Helpers to capture exceptions/messages.  
+- **Performance**: custom metrics (DB, API timings) and Core Web Vitals capture; optional PostHog events for perf.  
+- **Product Analytics** with PostHog (identify, pageviews, business events like `subscription_added`, `budget_set`, `pwa_installed`).
+
+---
+
+## 9) PWA & Offline
+
+- **Service Worker**: static and dynamic caches, navigation handler, background sync for offline actions, push notifications, and notification click-through.  
+- **Manifest** with icons, shortcuts, screenshots; install prompt UI and PWA hook (`usePWA`) for install/update/notifications.
+
+---
+
+## 10) Internationalization & Accessibility
+
+- **i18n** via `next-intl` with locale configs (8 languages) and currency/time-zone helpers.  
+- **A11y**: skip-nav link, accessible form field patterns, and WCAG-aligned UI guidance.
+
+---
+
+## 11) Delivery & Environments
+
+- **Vercel** project config with routes/headers, function timeouts, rewrites for invite tokens, redirects for `/docs`, regions `iad1/fra1`.  
+- **Docker** multi-stage build (deps → builder → runner) for self-hosting scenarios.  
+- **CI/CD** GitHub Actions: type-check, lint/format, security audit, build, Playwright tests, deploy to Vercel, Lighthouse CI post-deploy.  
+- **next.config.js** includes PWA plugin, bundle analyzer, image and CORS headers, rewrites, webpack fallbacks.  
+- **Environment variables** documented in `.env.example` including Supabase, Redis, Sentry, PostHog, feature flags, and PWA toggles.
+
+---
+
+## 12) Testing Strategy
+
+- **E2E** with Playwright, including notification system coverage; smoke/critical subsets run in pre-commit and CI.  
+- **Email previews/build** scripts for template QA; analytics/perf scripts for sanity checks.  
+- **Targets** (Stage 2): dashboard <1.5s, realtime <100ms, email <30s, cache >80%; Stage 3 maintains/improves.
+
+---
+
+## 13) Key Modules & Responsibilities
+
+- **Middleware**: security headers, rate limit, auth session inspection, onboarding guard, invite token handling.  
+- **Security**: `lib/security/rate-limit.ts`, `lib/security/audit.ts`; Redis for counters, audit inserts with IP/UA.  
+- **Email**: `lib/email/**` (Resend client + templates + service).  
+- **Analytics/Perf**: `lib/monitoring/**`, `lib/analytics/posthog.ts`.  
+- **Teams**: DB schema + `hooks/use-teams.ts` for create/switch/invite/accept flows.
+
+---
+
+## 14) Running the Project
+
+- **Scripts**: dev/build/start, lint/format/type-check, Playwright tests, DB migrations/seeds/types, functions serve/deploy, PWA & monitoring utilities.  
+- **Email & Functions** (Stage 2+): `email:*`, `functions:*`, `analytics:test`, `cache:clear`.
+
+---
+
+## 15) Extending the System (Playbook)
+
+- **Add a new alert** (e.g., “price change”):
+  1) Add DB support/trigger or cron job in Supabase/Edge Fn,  
+  2) Add template in `lib/email/templates`, wire to `lib/email/service.ts`,  
+  3) Optionally add Realtime channel,  
+  4) Add E2E in `tests/e2e/*.spec.ts`,  
+  5) Track event with PostHog and audit log.  
+- **Add a team-level feature** (e.g., shared budget):
+  - Extend schema with `team_id` & policies mirroring existing team RLS, update hooks/UI tabs, gate by role.  
+- **Integrate a new provider** (e.g., Stripe/Plaid):
+  - Configure env keys, create webhook route with HMAC, persist events, emit notifications, add audit entries.
+
+---
+
+## 16) Non-Functional Guarantees (Targets)
+
+- **Security**: CSP/HSTS/XFO, rate limits, RLS, audit logs.  
+- **Performance**: <1.2s page load, caching >85%, bundle <~200KB gz (analyzed).  
+- **Reliability/Deploy**: CI gated, Lighthouse CI after prod deploy.  
+- **Accessibility/International**: WCAG-aligned components; 8 locales + time-zone/currency handling.
+
+---
+
+### Appendix: Quick Links (by path)
+
+- **Middleware & Security**: `middleware.ts`, `middleware/security.ts`, `lib/security/*`  
+- **Email**: `lib/email/*` (templates/service)  
+- **PWA**: `public/sw.js`, `public/manifest.json`, `hooks/use-pwa.ts`, `components/pwa/install-prompt.tsx`  
+- **Teams**: DB migrations & policies, `hooks/use-teams.ts`  
+- **Analytics/Monitoring**: `lib/monitoring/*`, `lib/analytics/posthog.ts`  
+- **CI/CD & Infra**: `.github/workflows/deploy.yml`, `vercel.json`, `Dockerfile`, `next.config.js`, `.env.example`
+
