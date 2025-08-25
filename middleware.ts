@@ -60,12 +60,15 @@ export async function middleware(request: NextRequest) {
   // Define protected routes
   const protectedRoutes = ['/dashboard', '/subscriptions', '/budget', '/settings']
   const authRoutes = ['/login', '/register']
+  const onboardingRoute = '/onboarding'
+  
   const isProtectedRoute = protectedRoutes.some(route => 
     request.nextUrl.pathname.startsWith(route)
   )
   const isAuthRoute = authRoutes.some(route => 
     request.nextUrl.pathname.startsWith(route)
   )
+  const isOnboardingRoute = request.nextUrl.pathname.startsWith(onboardingRoute)
 
   // If user is not authenticated and trying to access protected route
   if (!user && isProtectedRoute) {
@@ -80,6 +83,42 @@ export async function middleware(request: NextRequest) {
     const redirectUrl = request.nextUrl.clone()
     redirectUrl.pathname = '/dashboard'
     return NextResponse.redirect(redirectUrl)
+  }
+
+  // Check onboarding completion for authenticated users
+  if (user && (isProtectedRoute || isOnboardingRoute)) {
+    try {
+      // Get user's onboarding status from the database
+      const { data: profile, error } = await supabase
+        .from('users')
+        .select('onboarding_completed')
+        .eq('id', user.id)
+        .single()
+
+      if (error && error.code !== 'PGRST116') {
+        console.error('Error fetching user profile:', error)
+        // Continue without onboarding check if there's a database error
+      } else {
+        const onboardingCompleted = profile?.onboarding_completed ?? false
+
+        // If user hasn't completed onboarding and is trying to access protected routes
+        if (!onboardingCompleted && isProtectedRoute) {
+          const redirectUrl = request.nextUrl.clone()
+          redirectUrl.pathname = '/onboarding'
+          return NextResponse.redirect(redirectUrl)
+        }
+
+        // If user has completed onboarding and is trying to access onboarding page
+        if (onboardingCompleted && isOnboardingRoute) {
+          const redirectUrl = request.nextUrl.clone()
+          redirectUrl.pathname = '/dashboard'
+          return NextResponse.redirect(redirectUrl)
+        }
+      }
+    } catch (error) {
+      console.error('Middleware onboarding check error:', error)
+      // Continue without onboarding check if there's an error
+    }
   }
 
   return response

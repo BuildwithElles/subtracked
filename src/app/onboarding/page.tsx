@@ -1,0 +1,342 @@
+'use client';
+
+import { useState } from 'react';
+import { useRouter } from 'next/navigation';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Progress } from '@/components/ui/progress';
+import { CheckCircle, ArrowRight, DollarSign, CreditCard, Target } from 'lucide-react';
+
+interface OnboardingStep {
+  id: number;
+  title: string;
+  description: string;
+  icon: React.ComponentType<{ className?: string }>;
+  completed: boolean;
+}
+
+export default function OnboardingPage() {
+  const router = useRouter();
+  const [currentStep, setCurrentStep] = useState(1);
+  const [isLoading, setIsLoading] = useState(false);
+  const [budgetAmount, setBudgetAmount] = useState('');
+  const [error, setError] = useState<string | null>(null);
+
+  const [steps, setSteps] = useState<OnboardingStep[]>([
+    {
+      id: 1,
+      title: 'Welcome to Subtracker',
+      description: 'Let\'s get you set up to manage your subscriptions effectively',
+      icon: CheckCircle,
+      completed: false,
+    },
+    {
+      id: 2,
+      title: 'Set Your Monthly Budget',
+      description: 'Define how much you want to spend on subscriptions each month',
+      icon: Target,
+      completed: false,
+    },
+    {
+      id: 3,
+      title: 'Ready to Go!',
+      description: 'You\'re all set to start managing your subscriptions',
+      icon: CreditCard,
+      completed: false,
+    },
+  ]);
+
+  const totalSteps = steps.length;
+  const progress = (currentStep / totalSteps) * 100;
+
+  const completeStep = (stepId: number) => {
+    setSteps(prev => prev.map(step => 
+      step.id === stepId ? { ...step, completed: true } : step
+    ));
+  };
+
+  const handleNext = () => {
+    completeStep(currentStep);
+    if (currentStep < totalSteps) {
+      setCurrentStep(currentStep + 1);
+    }
+  };
+
+  const handleSetBudget = async () => {
+    const amount = parseFloat(budgetAmount);
+    
+    if (isNaN(amount) || amount <= 0) {
+      setError('Please enter a valid budget amount');
+      return;
+    }
+
+    try {
+      setIsLoading(true);
+      setError(null);
+
+      const response = await fetch('/api/budget', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          monthly_limit: amount,
+        }),
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || 'Failed to set budget');
+      }
+
+      // Budget set successfully, move to next step
+      handleNext();
+
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to set budget');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleCompleteOnboarding = async () => {
+    try {
+      setIsLoading(true);
+      setError(null);
+
+      // Mark onboarding as completed
+      const response = await fetch('/api/user/onboarding', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+      });
+
+      if (!response.ok) {
+        const errorData = await response.json();
+        throw new Error(errorData.error || 'Failed to complete onboarding');
+      }
+
+      completeStep(currentStep);
+      
+      // Small delay to show completion
+      setTimeout(() => {
+        router.push('/dashboard?onboarded=true');
+      }, 1000);
+
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to complete onboarding');
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const formatCurrency = (amount: string) => {
+    const num = parseFloat(amount);
+    if (isNaN(num)) return '$0';
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: 'USD',
+    }).format(num);
+  };
+
+  return (
+    <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
+      <div className="w-full max-w-2xl space-y-8">
+        {/* Header */}
+        <div className="text-center space-y-2">
+          <h1 className="text-3xl font-bold tracking-tight">Welcome to Subtracker</h1>
+          <p className="text-muted-foreground">
+            Let&apos;s set up your account in just a few steps
+          </p>
+        </div>
+
+        {/* Progress Bar */}
+        <div className="space-y-2">
+          <div className="flex justify-between text-sm">
+            <span className="text-muted-foreground">Progress</span>
+            <span className="font-medium">Step {currentStep} of {totalSteps}</span>
+          </div>
+          <Progress value={progress} className="h-2" />
+        </div>
+
+        {/* Steps Overview */}
+        <div className="grid gap-2 md:grid-cols-3">
+          {steps.map((step, index) => {
+            const Icon = step.icon;
+            const isActive = currentStep === step.id;
+            const isCompleted = step.completed;
+            
+            return (
+              <div
+                key={step.id}
+                className={`p-3 rounded-lg border text-center transition-colors ${
+                  isCompleted
+                    ? 'bg-green-50 border-green-200'
+                    : isActive
+                    ? 'bg-blue-50 border-blue-200'
+                    : 'bg-white border-gray-200'
+                }`}
+              >
+                <Icon
+                  className={`h-6 w-6 mx-auto mb-2 ${
+                    isCompleted
+                      ? 'text-green-600'
+                      : isActive
+                      ? 'text-blue-600'
+                      : 'text-gray-400'
+                  }`}
+                />
+                <h3 className="text-sm font-medium">{step.title}</h3>
+              </div>
+            );
+          })}
+        </div>
+
+        {/* Current Step Content */}
+        <Card>
+          <CardHeader className="text-center">
+            <CardTitle>{steps[currentStep - 1]?.title}</CardTitle>
+            <CardDescription>{steps[currentStep - 1]?.description}</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-6">
+            {/* Step 1: Welcome */}
+            {currentStep === 1 && (
+              <div className="space-y-4 text-center">
+                <div className="mx-auto w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center">
+                  <CheckCircle className="h-8 w-8 text-blue-600" />
+                </div>
+                <div className="space-y-2">
+                  <h3 className="text-lg font-semibold">Great to have you here!</h3>
+                  <p className="text-muted-foreground">
+                    Subtracker helps you manage all your subscriptions in one place. 
+                    Track spending, set budgets, and never miss a payment again.
+                  </p>
+                </div>
+                <div className="grid gap-3 text-left">
+                  <div className="flex items-center space-x-3 p-3 bg-gray-50 rounded-lg">
+                    <CreditCard className="h-5 w-5 text-blue-600" />
+                    <span className="text-sm">Track all your subscriptions</span>
+                  </div>
+                  <div className="flex items-center space-x-3 p-3 bg-gray-50 rounded-lg">
+                    <DollarSign className="h-5 w-5 text-green-600" />
+                    <span className="text-sm">Monitor your spending</span>
+                  </div>
+                  <div className="flex items-center space-x-3 p-3 bg-gray-50 rounded-lg">
+                    <Target className="h-5 w-5 text-purple-600" />
+                    <span className="text-sm">Set and stick to budgets</span>
+                  </div>
+                </div>
+                <Button onClick={handleNext} className="w-full">
+                  Get Started
+                  <ArrowRight className="h-4 w-4 ml-2" />
+                </Button>
+              </div>
+            )}
+
+            {/* Step 2: Set Budget */}
+            {currentStep === 2 && (
+              <div className="space-y-4">
+                <div className="text-center space-y-2">
+                  <div className="mx-auto w-16 h-16 bg-green-100 rounded-full flex items-center justify-center">
+                    <Target className="h-8 w-8 text-green-600" />
+                  </div>
+                  <h3 className="text-lg font-semibold">Set Your Monthly Budget</h3>
+                  <p className="text-muted-foreground">
+                    How much would you like to spend on subscriptions each month?
+                  </p>
+                </div>
+
+                {error && (
+                  <div className="p-3 bg-red-50 border border-red-200 rounded-lg text-center">
+                    <p className="text-sm text-red-700">{error}</p>
+                  </div>
+                )}
+
+                <div className="space-y-3">
+                  <Label htmlFor="budget">Monthly Budget</Label>
+                  <Input
+                    id="budget"
+                    type="number"
+                    step="0.01"
+                    min="0"
+                    value={budgetAmount}
+                    onChange={(e) => setBudgetAmount(e.target.value)}
+                    placeholder="Enter amount (e.g., 100.00)"
+                    disabled={isLoading}
+                  />
+                  {budgetAmount && (
+                    <p className="text-sm text-muted-foreground text-center">
+                      You&apos;ll budget {formatCurrency(budgetAmount)} per month for subscriptions
+                    </p>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <Button 
+                    onClick={handleSetBudget} 
+                    disabled={!budgetAmount || isLoading}
+                    className="w-full"
+                  >
+                    {isLoading ? 'Setting Budget...' : 'Set Budget'}
+                    <ArrowRight className="h-4 w-4 ml-2" />
+                  </Button>
+                  <Button 
+                    variant="outline" 
+                    onClick={handleNext}
+                    className="w-full"
+                  >
+                    Skip for Now
+                  </Button>
+                </div>
+              </div>
+            )}
+
+            {/* Step 3: Complete */}
+            {currentStep === 3 && (
+              <div className="space-y-4 text-center">
+                <div className="mx-auto w-16 h-16 bg-purple-100 rounded-full flex items-center justify-center">
+                  <CheckCircle className="h-8 w-8 text-purple-600" />
+                </div>
+                <div className="space-y-2">
+                  <h3 className="text-lg font-semibold">You&apos;re All Set!</h3>
+                  <p className="text-muted-foreground">
+                    Your account is ready. You can now start adding your subscriptions 
+                    and tracking your spending.
+                  </p>
+                </div>
+                
+                <div className="grid gap-3 text-left">
+                  <div className="p-3 bg-blue-50 border border-blue-200 rounded-lg">
+                    <h4 className="font-medium text-sm">Next Steps:</h4>
+                    <ul className="text-sm text-muted-foreground mt-1 space-y-1">
+                      <li>• Add your first subscription</li>
+                      <li>• Explore the dashboard</li>
+                      <li>• Set up notifications (optional)</li>
+                    </ul>
+                  </div>
+                </div>
+
+                <Button 
+                  onClick={handleCompleteOnboarding} 
+                  disabled={isLoading}
+                  className="w-full"
+                >
+                  {isLoading ? 'Completing Setup...' : 'Go to Dashboard'}
+                  <ArrowRight className="h-4 w-4 ml-2" />
+                </Button>
+              </div>
+            )}
+          </CardContent>
+        </Card>
+
+        {/* Footer */}
+        <div className="text-center text-sm text-muted-foreground">
+          Need help? Contact our support team anytime.
+        </div>
+      </div>
+    </div>
+  );
+}
