@@ -1,38 +1,31 @@
--- Enhanced budgets table migration
--- This migration adds additional functionality for budget management and tracking
-
--- Add additional columns to budgets table if they don't exist
-ALTER TABLE budgets 
-ADD COLUMN IF NOT EXISTS currency VARCHAR(3) DEFAULT 'USD',
-ADD COLUMN IF NOT EXISTS spent_amount DECIMAL(10,2) DEFAULT 0 CHECK (spent_amount >= 0),
-ADD COLUMN IF NOT EXISTS rollover_unused BOOLEAN DEFAULT false,
-ADD COLUMN IF NOT EXISTS notification_enabled BOOLEAN DEFAULT true,
-ADD COLUMN IF NOT EXISTS description TEXT;
-
--- Create budget_entries table for tracking individual budget allocations
-CREATE TABLE IF NOT EXISTS budget_entries (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    budget_id UUID NOT NULL REFERENCES budgets(id) ON DELETE CASCADE,
-    subscription_id UUID REFERENCES subscriptions(id) ON DELETE SET NULL,
-    amount DECIMAL(10,2) NOT NULL CHECK (amount >= 0),
-    entry_date DATE NOT NULL DEFAULT CURRENT_DATE,
-    entry_type VARCHAR(20) NOT NULL DEFAULT 'allocation' CHECK (entry_type IN ('allocation', 'spent', 'adjustment')),
+-- Enhanced budgets migration with proper function definitions
+-- Add budget_entries table for detailed spending tracking
+CREATE TABLE public.budget_entries (
+    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+    user_id UUID REFERENCES public.users(id) ON DELETE CASCADE NOT NULL,
+    budget_id UUID REFERENCES public.budgets(id) ON DELETE CASCADE,
+    subscription_id UUID REFERENCES public.subscriptions(id) ON DELETE SET NULL,
+    amount DECIMAL(10,2) NOT NULL,
+    entry_date DATE DEFAULT CURRENT_DATE NOT NULL,
+    entry_type TEXT DEFAULT 'subscription' CHECK (entry_type IN ('subscription', 'manual', 'adjustment')),
     description TEXT,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Create budget_alerts table for managing budget notifications
-CREATE TABLE IF NOT EXISTS budget_alerts (
-    id UUID PRIMARY KEY DEFAULT uuid_generate_v4(),
-    budget_id UUID NOT NULL REFERENCES budgets(id) ON DELETE CASCADE,
-    alert_type VARCHAR(20) NOT NULL CHECK (alert_type IN ('threshold_reached', 'budget_exceeded', 'period_ending')),
-    threshold_percentage DECIMAL(3,2), -- For threshold alerts
+-- Add budget_alerts table for budget threshold notifications
+CREATE TABLE public.budget_alerts (
+    id UUID DEFAULT gen_random_uuid() PRIMARY KEY,
+    user_id UUID REFERENCES public.users(id) ON DELETE CASCADE NOT NULL,
+    budget_id UUID REFERENCES public.budgets(id) ON DELETE CASCADE NOT NULL,
+    alert_type TEXT NOT NULL CHECK (alert_type IN ('warning_75', 'warning_90', 'exceeded')),
+    threshold_percentage DECIMAL(5,2) NOT NULL,
+    alert_date DATE DEFAULT CURRENT_DATE NOT NULL,
     is_sent BOOLEAN DEFAULT false,
-    sent_at TIMESTAMP WITH TIME ZONE,
-    created_at TIMESTAMP WITH TIME ZONE DEFAULT NOW()
+    created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
--- Add indexes for the new tables
+-- Indexes for performance
+CREATE INDEX IF NOT EXISTS idx_budget_entries_user_id ON budget_entries(user_id);
 CREATE INDEX IF NOT EXISTS idx_budget_entries_budget_id ON budget_entries(budget_id);
 CREATE INDEX IF NOT EXISTS idx_budget_entries_subscription_id ON budget_entries(subscription_id);
 CREATE INDEX IF NOT EXISTS idx_budget_entries_entry_date ON budget_entries(entry_date);
@@ -40,121 +33,160 @@ CREATE INDEX IF NOT EXISTS idx_budget_entries_entry_type ON budget_entries(entry
 CREATE INDEX IF NOT EXISTS idx_budget_alerts_budget_id ON budget_alerts(budget_id);
 CREATE INDEX IF NOT EXISTS idx_budget_alerts_is_sent ON budget_alerts(is_sent);
 
--- Create function to calculate budget spending from subscriptions
-CREATE OR REPLACE FUNCTION calculate_budget_spending(budget_uuid UUID)
+-- Create function to calculate monthly spending for a user
+CREATE OR REPLACE FUNCTION calculate_user_monthly_spending(user_uuid UUID)
 RETURNS DECIMAL AS $$
 DECLARE
     total_spending DECIMAL := 0;
     subscription_record RECORD;
 BEGIN
-    -- Get the budget details
-    SELECT * INTO budget_record FROM budgets WHERE id = budget_uuid;
-    
-    -- Calculate spending based on subscriptions in the budget's categories
+    -- Calculate monthly spending from active subscriptions
     FOR subscription_record IN 
-        SELECT s.*, c.id as category_id
-        FROM subscriptions s
-        LEFT JOIN categories c ON s.category_id = c.id
-        WHERE s.user_id = (SELECT user_id FROM budgets WHERE id = budget_uuid)
-        AND s.is_active = true
-        AND (
-            array_length((SELECT category_ids FROM budgets WHERE id = budget_uuid), 1) IS NULL 
-            OR c.id = ANY((SELECT category_ids FROM budgets WHERE id = budget_uuid))
-        )
+        SELECT cost, billing_cycle
+        FROM subscriptions 
+        WHERE user_id = user_uuid 
+          AND is_active = true
     LOOP
-        -- Convert subscription cost to monthly equivalent for comparison
-        CASE subscription_record.billing_cycle
-            WHEN 'weekly' THEN
-                total_spending := total_spending + (subscription_record.cost * 4.33); -- Average weeks per month
-            WHEN 'monthly' THEN
-                total_spending := total_spending + subscription_record.cost;
-            WHEN 'quarterly' THEN
-                total_spending := total_spending + (subscription_record.cost / 3);
-            WHEN 'yearly' THEN
-                total_spending := total_spending + (subscription_record.cost / 12);
-            ELSE
-                total_spending := total_spending + subscription_record.cost; -- Default to monthly
-        END CASE;
+        -- Use the existing calculate_monthly_cost function
+        total_spending := total_spending + calculate_monthly_cost(subscription_record.cost, subscription_record.billing_cycle);
     END LOOP;
-    
-    -- Adjust for budget period
-    SELECT period INTO budget_period FROM budgets WHERE id = budget_uuid;
-    CASE budget_period
-        WHEN 'weekly' THEN
-            total_spending := total_spending / 4.33;
-        WHEN 'monthly' THEN
-            -- Already in monthly terms
-        WHEN 'quarterly' THEN
-            total_spending := total_spending * 3;
-        WHEN 'yearly' THEN
-            total_spending := total_spending * 12;
-    END CASE;
     
     RETURN COALESCE(total_spending, 0);
 END;
 $$ LANGUAGE plpgsql;
 
--- Create function to update budget spent amount
-CREATE OR REPLACE FUNCTION update_budget_spent_amount()
-RETURNS TRIGGER AS $$
+-- Create function to calculate budget spending (alias for compatibility)
+CREATE OR REPLACE FUNCTION calculate_budget_spending(budget_uuid UUID)
+RETURNS DECIMAL AS $$
 DECLARE
-    budget_record RECORD;
-    calculated_spending DECIMAL;
+    target_user_id UUID;
 BEGIN
-    -- Update all budgets that might be affected by this subscription change
-    FOR budget_record IN 
-        SELECT DISTINCT b.*
-        FROM budgets b
-        WHERE b.user_id = COALESCE(NEW.user_id, OLD.user_id)
-        AND b.is_active = true
-    LOOP
-        calculated_spending := calculate_budget_spending(budget_record.id);
-        
-        UPDATE budgets 
-        SET spent_amount = calculated_spending,
-            updated_at = NOW()
-        WHERE id = budget_record.id;
-        
-        -- Check if we need to create alerts
-        IF calculated_spending >= (budget_record.amount * budget_record.alert_threshold) THEN
-            INSERT INTO budget_alerts (budget_id, alert_type, threshold_percentage)
-            VALUES (budget_record.id, 'threshold_reached', budget_record.alert_threshold)
-            ON CONFLICT DO NOTHING;
-        END IF;
-        
-        IF calculated_spending > budget_record.amount THEN
-            INSERT INTO budget_alerts (budget_id, alert_type)
-            VALUES (budget_record.id, 'budget_exceeded')
-            ON CONFLICT DO NOTHING;
-        END IF;
-    END LOOP;
+    -- Get the user_id for this budget
+    SELECT user_id INTO target_user_id FROM budgets WHERE id = budget_uuid;
     
-    RETURN COALESCE(NEW, OLD);
+    IF target_user_id IS NULL THEN
+        RETURN 0;
+    END IF;
+    
+    -- Use the user monthly spending function
+    RETURN calculate_user_monthly_spending(target_user_id);
 END;
 $$ LANGUAGE plpgsql;
-
--- Create triggers to automatically update budget spending when subscriptions change
-CREATE TRIGGER update_budget_spending_on_subscription_change
-    AFTER INSERT OR UPDATE OR DELETE ON subscriptions
-    FOR EACH ROW
-    EXECUTE FUNCTION update_budget_spent_amount();
 
 -- Create function to get budget utilization percentage
 CREATE OR REPLACE FUNCTION get_budget_utilization(budget_uuid UUID)
 RETURNS DECIMAL AS $$
 DECLARE
-    budget_amount DECIMAL;
-    spent_amount DECIMAL;
+    budget_limit DECIMAL;
+    current_spending DECIMAL;
+    utilization_percentage DECIMAL;
 BEGIN
-    SELECT amount, spent_amount 
-    INTO budget_amount, spent_amount
+    -- Get budget details
+    SELECT monthly_limit, current_spend 
+    INTO budget_limit, current_spending
     FROM budgets 
     WHERE id = budget_uuid;
     
-    IF budget_amount = 0 THEN
+    -- Handle cases where budget doesn't exist or has no limit
+    IF budget_limit IS NULL OR budget_limit = 0 THEN
         RETURN 0;
     END IF;
     
-    RETURN ROUND((spent_amount / budget_amount) * 100, 2);
+    -- Calculate utilization percentage
+    utilization_percentage := (COALESCE(current_spending, 0) / budget_limit) * 100;
+    
+    RETURN ROUND(utilization_percentage, 2);
 END;
 $$ LANGUAGE plpgsql;
+
+-- Function to update budget current_spend when subscriptions change
+CREATE OR REPLACE FUNCTION update_budget_current_spend()
+RETURNS TRIGGER AS $$
+DECLARE
+    current_month INTEGER := EXTRACT(MONTH FROM CURRENT_DATE);
+    current_year INTEGER := EXTRACT(YEAR FROM CURRENT_DATE);
+    total_spend DECIMAL(10,2);
+    target_user_id UUID;
+BEGIN
+    -- Get the user_id from the trigger
+    target_user_id := COALESCE(NEW.user_id, OLD.user_id);
+    
+    -- Calculate current monthly spending
+    SELECT calculate_user_monthly_spending(target_user_id) INTO total_spend;
+
+    -- Update or create budget for current month
+    INSERT INTO public.budgets (user_id, month, year, monthly_limit, current_spend)
+    VALUES (target_user_id, current_month, current_year, 0, total_spend)
+    ON CONFLICT (user_id, month, year) 
+    DO UPDATE SET 
+        current_spend = EXCLUDED.current_spend,
+        updated_at = NOW();
+
+    RETURN COALESCE(NEW, OLD);
+END;
+$$ LANGUAGE plpgsql;
+
+-- Trigger on subscriptions table to update budget current_spend
+DROP TRIGGER IF EXISTS update_budget_on_subscription_change ON public.subscriptions;
+CREATE TRIGGER update_budget_on_subscription_change
+    AFTER INSERT OR UPDATE OR DELETE ON public.subscriptions
+    FOR EACH ROW EXECUTE FUNCTION update_budget_current_spend();
+
+-- Function to check budget thresholds and create alerts
+CREATE OR REPLACE FUNCTION check_budget_thresholds()
+RETURNS TRIGGER AS $$
+DECLARE
+    percentage_used DECIMAL(5,2);
+BEGIN
+    -- Only check if monthly_limit is set and positive
+    IF NEW.monthly_limit > 0 THEN
+        percentage_used := (NEW.current_spend / NEW.monthly_limit) * 100;
+
+        -- Check for 75% warning
+        IF percentage_used >= 75 AND percentage_used < 90 THEN
+            INSERT INTO public.budget_alerts (user_id, budget_id, alert_type, threshold_percentage)
+            VALUES (NEW.user_id, NEW.id, 'warning_75', 75.0)
+            ON CONFLICT DO NOTHING;
+            
+            INSERT INTO public.notifications (user_id, type, title, message)
+            VALUES (NEW.user_id, 'budget_warning', 'Budget Warning - 75%',
+                    'You have used 75% of your monthly budget.')
+            ON CONFLICT DO NOTHING;
+        END IF;
+
+        -- Check for 90% warning
+        IF percentage_used >= 90 AND percentage_used < 100 THEN
+            INSERT INTO public.budget_alerts (user_id, budget_id, alert_type, threshold_percentage)
+            VALUES (NEW.user_id, NEW.id, 'warning_90', 90.0)
+            ON CONFLICT DO NOTHING;
+            
+            INSERT INTO public.notifications (user_id, type, title, message)
+            VALUES (NEW.user_id, 'budget_warning', 'Budget Warning - 90%',
+                    'You have used 90% of your monthly budget. Consider reviewing your subscriptions.')
+            ON CONFLICT DO NOTHING;
+        END IF;
+
+        -- Check for budget exceeded
+        IF percentage_used >= 100 THEN
+            INSERT INTO public.budget_alerts (user_id, budget_id, alert_type, threshold_percentage)
+            VALUES (NEW.user_id, NEW.id, 'exceeded', 100.0)
+            ON CONFLICT DO NOTHING;
+            
+            INSERT INTO public.notifications (user_id, type, title, message)
+            VALUES (NEW.user_id, 'budget_warning', 'Budget Exceeded',
+                    'You have exceeded your monthly budget by $' || ROUND(NEW.current_spend - NEW.monthly_limit, 2) || '.')
+            ON CONFLICT DO NOTHING;
+        END IF;
+    END IF;
+    
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+-- Trigger on budgets table to check thresholds
+DROP TRIGGER IF EXISTS check_budget_thresholds_trigger ON public.budgets;
+CREATE TRIGGER check_budget_thresholds_trigger
+    AFTER UPDATE ON public.budgets
+    FOR EACH ROW
+    WHEN (NEW.current_spend IS DISTINCT FROM OLD.current_spend)
+    EXECUTE FUNCTION check_budget_thresholds();
