@@ -5,11 +5,14 @@ import { useSearchParams } from 'next/navigation';
 import { MetricCard } from '@/components/dashboard/metric-card';
 import { BudgetProgress } from '@/components/dashboard/budget-progress';
 import { Button } from '@/components/ui/button';
-import { DollarSign, CreditCard, TrendingUp, Calendar, CheckCircle } from 'lucide-react';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { DollarSign, CreditCard, TrendingUp, Calendar, CheckCircle, Sparkles, Mail, ArrowRight } from 'lucide-react';
 
 export default function Dashboard() {
   const searchParams = useSearchParams();
   const [showOnboardingSuccess, setShowOnboardingSuccess] = useState(false);
+  const [pendingDetections, setPendingDetections] = useState(0);
+  const [emailSyncStatus, setEmailSyncStatus] = useState<any>(null);
 
   useEffect(() => {
     if (searchParams.get('onboarded') === 'true') {
@@ -20,7 +23,30 @@ export default function Dashboard() {
       }, 8000);
       return () => clearTimeout(timer);
     }
+    
+    // Fetch email sync data
+    fetchEmailSyncData();
   }, [searchParams]);
+
+  const fetchEmailSyncData = async () => {
+    try {
+      // Fetch email sync status
+      const syncResponse = await fetch('/api/email-sync');
+      if (syncResponse.ok) {
+        const syncData = await syncResponse.json();
+        setEmailSyncStatus(syncData);
+      }
+
+      // Fetch pending detections count
+      const detectionsResponse = await fetch('/api/detected-subscriptions?status=pending');
+      if (detectionsResponse.ok) {
+        const detectionsData = await detectionsResponse.json();
+        setPendingDetections(detectionsData.count || 0);
+      }
+    } catch (error) {
+      console.error('Failed to fetch email sync data:', error);
+    }
+  };
 
   // Placeholder data - will be replaced with real data from API
   const mockData = {
@@ -105,6 +131,68 @@ export default function Dashboard() {
           icon={Calendar}
         />
       </div>
+
+      {/* Email Sync & Detected Subscriptions */}
+      {(emailSyncStatus?.connected || pendingDetections > 0) && (
+        <div className="grid gap-4 md:grid-cols-2">
+          {emailSyncStatus?.connected && (
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center text-lg">
+                  <Mail className="h-5 w-5 mr-2" />
+                  Email Sync Status
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-muted-foreground">Connected Account:</span>
+                  <span className="text-sm font-medium">{emailSyncStatus.emailAddress}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-muted-foreground">Last Sync:</span>
+                  <span className="text-sm">
+                    {emailSyncStatus.lastSync 
+                      ? new Date(emailSyncStatus.lastSync).toLocaleDateString()
+                      : 'Never'
+                    }
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-sm text-muted-foreground">Status:</span>
+                  <span className={`text-sm font-medium ${
+                    emailSyncStatus.syncEnabled ? 'text-green-600' : 'text-yellow-600'
+                  }`}>
+                    {emailSyncStatus.syncEnabled ? 'Active' : 'Paused'}
+                  </span>
+                </div>
+              </CardContent>
+            </Card>
+          )}
+
+          {pendingDetections > 0 && (
+            <Card>
+              <CardHeader className="pb-3">
+                <CardTitle className="flex items-center text-lg">
+                  <Sparkles className="h-5 w-5 mr-2" />
+                  Detected Subscriptions
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                <p className="text-2xl font-bold text-purple-600">{pendingDetections}</p>
+                <p className="text-sm text-muted-foreground">
+                  New subscriptions found in your emails waiting for review
+                </p>
+                <Button size="sm" className="w-full" asChild>
+                  <a href="/detected-subscriptions">
+                    Review Detections
+                    <ArrowRight className="h-4 w-4 ml-2" />
+                  </a>
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+        </div>
+      )}
 
       {/* Budget Progress */}
       <div className="grid gap-4 md:grid-cols-3">
