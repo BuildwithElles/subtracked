@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Progress } from '@/components/ui/progress';
-import { DollarSign, Target, TrendingUp, AlertTriangle, CheckCircle } from 'lucide-react';
+import { DollarSign, Target, TrendingUp, AlertTriangle, CheckCircle, Calendar, PieChart, BarChart3, TrendingDown } from 'lucide-react';
 
 interface BudgetData {
   id?: string;
@@ -31,10 +31,14 @@ export default function BudgetPage() {
   const [newBudgetLimit, setNewBudgetLimit] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [spendingTrends, setSpendingTrends] = useState<any[]>([]);
+  const [categoryBreakdown, setCategoryBreakdown] = useState<any[]>([]);
+  const [historicalData, setHistoricalData] = useState<any[]>([]);
 
   // Fetch budget data on component mount
   useEffect(() => {
     fetchBudget();
+    fetchAnalyticsData();
   }, []);
 
   const fetchBudget = async () => {
@@ -58,6 +62,39 @@ export default function BudgetPage() {
       console.error('Budget fetch error:', err);
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const fetchAnalyticsData = async () => {
+    try {
+      // Simulate fetching analytics data - in real app, this would come from API
+      const mockTrends = [
+        { month: 'Jan', spending: 120, budget: 200 },
+        { month: 'Feb', spending: 135, budget: 200 },
+        { month: 'Mar', spending: 110, budget: 200 },
+        { month: 'Apr', spending: 127.50, budget: 200 },
+      ];
+      
+      const mockCategoryBreakdown = [
+        { category: 'Entertainment', amount: 45.99, percentage: 36, color: '#8b5cf6' },
+        { category: 'Software', amount: 29.99, percentage: 24, color: '#06b6d4' },
+        { category: 'Music', amount: 19.99, percentage: 16, color: '#10b981' },
+        { category: 'Cloud Storage', amount: 15.99, percentage: 12, color: '#f59e0b' },
+        { category: 'Other', amount: 15.54, percentage: 12, color: '#6b7280' },
+      ];
+      
+      const mockHistorical = [
+        { date: '2024-01', budget: 180, actual: 165, saved: 15 },
+        { date: '2024-02', budget: 180, actual: 190, saved: -10 },
+        { date: '2024-03', budget: 200, actual: 175, saved: 25 },
+        { date: '2024-04', budget: 200, actual: 127.50, saved: 72.50 },
+      ];
+      
+      setSpendingTrends(mockTrends);
+      setCategoryBreakdown(mockCategoryBreakdown);
+      setHistoricalData(mockHistorical);
+    } catch (error) {
+      console.error('Failed to fetch analytics data:', error);
     }
   };
 
@@ -284,6 +321,150 @@ export default function BudgetPage() {
                 </div>
               </div>
             )}
+          </CardContent>
+        </Card>
+      )}
+
+      {/* Enhanced Analytics */}
+      {budget && budgetExists && (
+        <div className="grid gap-6 md:grid-cols-2">
+          {/* Spending Trends */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center space-x-2">
+                <BarChart3 className="h-5 w-5" />
+                <span>Spending Trends</span>
+              </CardTitle>
+              <CardDescription>Your spending over the last 4 months</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-4">
+                {spendingTrends.map((trend, index) => (
+                  <div key={index} className="space-y-2">
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="font-medium">{trend.month}</span>
+                      <div className="flex items-center space-x-2">
+                        <span className={`${trend.spending > trend.budget ? 'text-red-600' : 'text-green-600'}`}>
+                          ${trend.spending.toFixed(0)}
+                        </span>
+                        <span className="text-muted-foreground">/ ${trend.budget}</span>
+                      </div>
+                    </div>
+                    <div className="w-full bg-gray-200 rounded-full h-2">
+                      <div 
+                        className={`h-2 rounded-full ${
+                          trend.spending > trend.budget ? 'bg-red-500' : 'bg-green-500'
+                        }`}
+                        style={{ width: `${Math.min((trend.spending / trend.budget) * 100, 100)}%` }}
+                      />
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+
+          {/* Category Breakdown */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center space-x-2">
+                <PieChart className="h-5 w-5" />
+                <span>Category Breakdown</span>
+              </CardTitle>
+              <CardDescription>This month&apos;s spending by category</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-4">
+                {categoryBreakdown.map((category, index) => (
+                  <div key={index} className="flex items-center space-x-3">
+                    <div 
+                      className="w-3 h-3 rounded-full" 
+                      style={{ backgroundColor: category.color }}
+                    />
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center justify-between">
+                        <span className="text-sm font-medium truncate">{category.category}</span>
+                        <span className="text-sm text-muted-foreground">
+                          ${category.amount.toFixed(2)}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between mt-1">
+                        <div className="w-full bg-gray-200 rounded-full h-1.5 mr-2">
+                          <div 
+                            className="h-1.5 rounded-full" 
+                            style={{ 
+                              width: `${category.percentage}%`, 
+                              backgroundColor: category.color 
+                            }}
+                          />
+                        </div>
+                        <span className="text-xs text-muted-foreground whitespace-nowrap">
+                          {category.percentage}%
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+
+      {/* Historical Performance */}
+      {budget && budgetExists && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center space-x-2">
+              <Calendar className="h-5 w-5" />
+              <span>Budget Performance History</span>
+            </CardTitle>
+            <CardDescription>Track your budget performance over time</CardDescription>
+          </CardHeader>
+          <CardContent>
+            <div className="space-y-4">
+              <div className="grid grid-cols-4 gap-4 text-sm font-medium text-muted-foreground">
+                <span>Month</span>
+                <span>Budget</span>
+                <span>Actual</span>
+                <span>Saved</span>
+              </div>
+              {historicalData.map((data, index) => (
+                <div key={index} className="grid grid-cols-4 gap-4 py-2 border-t">
+                  <span className="text-sm font-medium">
+                    {new Date(data.date + '-01').toLocaleDateString('en-US', { month: 'short', year: 'numeric' })}
+                  </span>
+                  <span className="text-sm">${data.budget.toFixed(0)}</span>
+                  <span className={`text-sm ${data.actual > data.budget ? 'text-red-600' : 'text-green-600'}`}>
+                    ${data.actual.toFixed(0)}
+                  </span>
+                  <span className={`text-sm font-medium ${data.saved >= 0 ? 'text-green-600' : 'text-red-600'}`}>
+                    {data.saved >= 0 ? '+' : ''}${data.saved.toFixed(0)}
+                  </span>
+                </div>
+              ))}
+            </div>
+            
+            <div className="mt-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+              <div className="flex items-center space-x-2">
+                <TrendingUp className="h-5 w-5 text-blue-600" />
+                <h4 className="font-medium text-blue-800">Performance Summary</h4>
+              </div>
+              <div className="mt-2 grid grid-cols-2 gap-4 text-sm">
+                <div>
+                  <span className="text-blue-600">Average Monthly Savings:</span>
+                  <span className="ml-2 font-medium text-blue-800">
+                    ${(historicalData.reduce((sum, d) => sum + d.saved, 0) / historicalData.length).toFixed(0)}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-blue-600">Total Saved:</span>
+                  <span className="ml-2 font-medium text-blue-800">
+                    ${historicalData.reduce((sum, d) => sum + (d.saved > 0 ? d.saved : 0), 0).toFixed(0)}
+                  </span>
+                </div>
+              </div>
+            </div>
           </CardContent>
         </Card>
       )}

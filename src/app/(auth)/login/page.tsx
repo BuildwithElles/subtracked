@@ -104,7 +104,11 @@ export default function LoginPage() {
             {loading ? 'Signing in...' : 'Sign In'}
           </button>
           
-
+          <div className="text-center">
+            <Link href="/forgot-password" className="text-sm text-primary hover:underline">
+              Forgot your password?
+            </Link>
+          </div>
         </div>
       </form>
       

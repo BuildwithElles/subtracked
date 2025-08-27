@@ -6,13 +6,15 @@ import { MetricCard } from '@/components/dashboard/metric-card';
 import { BudgetProgress } from '@/components/dashboard/budget-progress';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { DollarSign, CreditCard, TrendingUp, Calendar, CheckCircle, Sparkles, Mail, ArrowRight } from 'lucide-react';
+import { DollarSign, CreditCard, TrendingUp, Calendar, CheckCircle, Sparkles, Mail, ArrowRight, Brain, Lightbulb } from 'lucide-react';
 
 export default function Dashboard() {
   const searchParams = useSearchParams();
   const [showOnboardingSuccess, setShowOnboardingSuccess] = useState(false);
   const [pendingDetections, setPendingDetections] = useState(0);
   const [emailSyncStatus, setEmailSyncStatus] = useState<any>(null);
+  const [recommendations, setRecommendations] = useState<any[]>([]);
+  const [recommendationsSummary, setRecommendationsSummary] = useState<any>(null);
 
   useEffect(() => {
     if (searchParams.get('onboarded') === 'true') {
@@ -26,6 +28,8 @@ export default function Dashboard() {
     
     // Fetch email sync data
     fetchEmailSyncData();
+    // Fetch AI recommendations
+    fetchRecommendations();
   }, [searchParams]);
 
   const fetchEmailSyncData = async () => {
@@ -45,6 +49,19 @@ export default function Dashboard() {
       }
     } catch (error) {
       console.error('Failed to fetch email sync data:', error);
+    }
+  };
+
+  const fetchRecommendations = async () => {
+    try {
+      const response = await fetch('/api/recommendations?limit=3');
+      if (response.ok) {
+        const data = await response.json();
+        setRecommendations(data.recommendations || []);
+        setRecommendationsSummary(data.summary || null);
+      }
+    } catch (error) {
+      console.error('Failed to fetch recommendations:', error);
     }
   };
 
@@ -223,6 +240,50 @@ export default function Dashboard() {
           </div>
         </div>
       </div>
+
+      {/* AI Recommendations */}
+      {recommendations.length > 0 && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center space-x-2">
+              <Brain className="h-5 w-5 text-purple-600" />
+              <span>AI Recommendations</span>
+            </CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Personalized insights to optimize your subscriptions
+            </p>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {recommendations.slice(0, 3).map((rec, index) => (
+              <div key={index} className="flex items-start space-x-3 p-3 bg-gray-50 rounded-lg">
+                <div className="p-2 bg-white rounded-lg shadow-sm">
+                  <Lightbulb className="h-4 w-4 text-purple-600" />
+                </div>
+                <div className="flex-1 min-w-0">
+                  <p className="font-medium text-sm">{rec.title}</p>
+                  <p className="text-xs text-muted-foreground mt-1">{rec.description}</p>
+                  {rec.potential_savings && (
+                    <p className="text-xs text-green-600 font-medium mt-1">
+                      💰 Save ${rec.potential_savings.toFixed(0)}/month
+                    </p>
+                  )}
+                </div>
+              </div>
+            ))}
+            <div className="flex items-center justify-between pt-2">
+              <p className="text-xs text-muted-foreground">
+                {recommendationsSummary?.total_recommendations || 0} total recommendations available
+              </p>
+              <Button size="sm" variant="outline" asChild>
+                <a href="/recommendations">
+                  View All
+                  <ArrowRight className="h-4 w-4 ml-2" />
+                </a>
+              </Button>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {/* Recent Subscriptions */}
       <div>

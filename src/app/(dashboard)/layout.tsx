@@ -34,6 +34,9 @@ export default async function DashboardLayout({
             <Link href="/budget" className="text-sm font-medium hover:text-primary">
               Budget
             </Link>
+            <Link href="/recommendations" className="text-sm font-medium hover:text-primary">
+              AI Insights
+            </Link>
             <Link href="/settings" className="text-sm font-medium hover:text-primary">
               Settings
             </Link>
